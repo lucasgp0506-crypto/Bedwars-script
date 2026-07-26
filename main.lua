@@ -15,8 +15,8 @@ ScreenGui.ResetOnSpawn = false
 -- MAIN FRAME
 local MainFrame = Instance.new("Frame")
 MainFrame.Parent = ScreenGui
-MainFrame.Size = UDim2.new(0, 260, 0, 380)
-MainFrame.Position = UDim2.new(0.5, -130, 0.5, -190)
+MainFrame.Size = UDim2.new(0, 260, 0, 340)
+MainFrame.Position = UDim2.new(0.5, -130, 0.5, -170)
 MainFrame.BackgroundColor3 = Color3.fromRGB(15,15,20)
 MainFrame.Active = true
 MainFrame.Draggable = true
@@ -67,7 +67,7 @@ Instance.new("UICorner", Min).CornerRadius = UDim.new(0,6)
 local Scroll = Instance.new("ScrollingFrame")
 Scroll.Parent = MainFrame
 Scroll.Position = UDim2.new(0,10,0,45)
-Scroll.Size = UDim2.new(1,-20,0,295)
+Scroll.Size = UDim2.new(1,-20,0,255)
 Scroll.BackgroundTransparency = 1
 Scroll.ScrollBarThickness = 2
 
@@ -81,7 +81,7 @@ Status.Parent = MainFrame
 Status.Size = UDim2.new(1,-20,0,20)
 Status.Position = UDim2.new(0,10,1,-20)
 Status.BackgroundTransparency = 1
-Status.Text = "Beyond Hub • Ready"
+Status.Text = "Beyond Hub • OP Prediction Active"
 Status.TextColor3 = Color3.fromRGB(120,120,140)
 Status.Font = Enum.Font.Gotham
 Status.TextSize = 9
@@ -135,10 +135,10 @@ end
 local _G = getgenv and getgenv() or _G
 _G.AutoBreakEnabled = false
 _G.AutoMineEnabled = false
-_G.AutoGeneratorEnabled = false
 _G.KillAuraEnabled = false
 _G.ScaffoldEnabled = false
-_G.ActionDelay = 0.03
+_G.ActionDelay = 0.02
+_G.AuraRange = 22
 
 local LocalPlayer = Players.LocalPlayer
 local MineEvent = game:GetService("ReplicatedStorage"):WaitForChild("GameEvents"):WaitForChild("BedWarsRemotes"):WaitForChild("Mine_AttemptHit")
@@ -146,7 +146,7 @@ local AttackEvent = game:GetService("ReplicatedStorage"):WaitForChild("GameEvent
 local PlaceRemote = game:GetService("ReplicatedStorage"):WaitForChild("GameEvents"):WaitForChild("BedWarsRemotes"):WaitForChild("Build_Place")
 
 local TeamBlockNames = { ["Block"] = true, ["Blue"] = true, ["Yellow"] = true, ["Red"] = true, ["Green"] = true }
-local OreNames = { ["GoldOreBrick"] = true, ["DiamondOreBrick"] = true }
+local UnifiedOreNames = { ["GoldOreBrick"] = true, ["DiamondOreBrick"] = true, ["Generator"] = true }
 
 local function getCurrentSwordName()
     local targetTool = nil
@@ -172,33 +172,40 @@ end
 
 local function attackTarget(enemyCharacter)
     local sword = getCurrentSwordName()
-    if LocalPlayer:FindFirstChild("Backpack") and LocalPlayer.Backpack:FindFirstChildOfClass("Tool") then
-        local tool = LocalPlayer.Backpack:FindFirstChildOfClass("Tool")
-        if tool.Name:find("Sword") then tool.Parent = LocalPlayer.Character end
+    local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    local enemyRoot = enemyCharacter:FindFirstChild("HumanoidRootPart")
+    
+    if myRoot and enemyRoot then
+        local oldCFrame = myRoot.CFrame
+        myRoot.CFrame = CFrame.lookAt(myRoot.Position, Vector3.new(enemyRoot.Position.X, myRoot.Position.Y, enemyRoot.Position.Z))
+        
+        -- Multi-disparo triplo síncrono para garantir o registro total dos hits
+        pcall(function()
+            AttackEvent:FireServer(sword, enemyCharacter)
+            AttackEvent:FireServer(sword, enemyCharacter)
+            AttackEvent:FireServer(sword, enemyCharacter)
+        end)
+        
+        myRoot.CFrame = oldCFrame
     end
-    pcall(function()
-        AttackEvent:FireServer(sword, enemyCharacter)
-    end)
 end
 
-local function getClosestEnemy()
-    local closestEnemy = nil
-    local shortestDistance = 18
+local function getAllEnemiesInArea()
+    local targets = {}
     if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
         local myPos = LocalPlayer.Character.HumanoidRootPart.Position
         for _, p in ipairs(Players:GetPlayers()) do
             if p ~= LocalPlayer and p.Team ~= LocalPlayer.Team and p.Character and p.Character:FindFirstChild("HumanoidRootPart") and p.Character:FindFirstChildOfClass("Humanoid") then
                 if p.Character:FindFirstChildOfClass("Humanoid").Health > 0 then
                     local distance = (myPos - p.Character.HumanoidRootPart.Position).Magnitude
-                    if distance < shortestDistance then
-                        shortestDistance = distance
-                        closestEnemy = p.Character
+                    if distance <= _G.AuraRange then
+                        table.insert(targets, p.Character)
                     end
                 end
             end
         end
     end
-    return closestEnemy
+    return targets
 end
 
 local function getNilOrWorkspaceTargets(nameTable)
@@ -215,38 +222,61 @@ local function getNilOrWorkspaceTargets(nameTable)
 end
 local RunService = game:GetService("RunService")
 local ScaffoldConnection = nil
+local KillAuraConnection = nil
 
-local function startKillAura()
-    task.spawn(function()
-        while _G.KillAuraEnabled do
-            local enemy = getClosestEnemy()
-            if enemy then attackTarget(enemy) end
-            task.wait(0.03)
-        end
-    end)
+local function updateKillAura()
+    if not _G.KillAuraEnabled then
+        if KillAuraConnection then KillAuraConnection:Disconnect() KillAuraConnection = nil end
+        return
+    end
+    local enemies = getAllEnemiesInArea()
+    for _, enemy in ipairs(enemies) do
+        attackTarget(enemy)
+    end
 end
 
+local function toggleKillAura(state)
+    _G.KillAuraEnabled = state
+    if state then
+        if not KillAuraConnection then
+            KillAuraConnection = RunService.Heartbeat:Connect(updateKillAura)
+        end
+    else
+        if KillAuraConnection then KillAuraConnection:Disconnect() KillAuraConnection = nil end
+    end
+end
+
+-- SCAFFOLD COM DUPLA PROJEÇÃO: Constrói 2 blocos à frente para evitar quedas
 local function updateScaffold()
     if not _G.ScaffoldEnabled then 
-        if ScaffoldConnection then 
-            ScaffoldConnection:Disconnect() 
-            ScaffoldConnection = nil 
-        end
+        if ScaffoldConnection then ScaffoldConnection:Disconnect() ScaffoldConnection = nil end
         return 
     end
-
-    if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+    if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") and LocalPlayer.Character:FindFirstChildOfClass("Humanoid") then
         local root = LocalPlayer.Character.HumanoidRootPart
-        local rawPos = root.Position + (root.Velocity * 0.12) - Vector3.new(0, 3.5, 0)
-        local gridPosition = Vector3.new(
-            math.floor(rawPos.X + 0.5),
-            math.floor(rawPos.Y + 0.5),
-            math.floor(rawPos.Z + 0.5)
-        )
+        local hum = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+        local moveDir = hum.MoveDirection
         
-        pcall(function()
-            PlaceRemote:InvokeServer({ position = gridPosition })
-        end)
+        -- Loop de projeção: 1 e 2 blocos à frente sequencialmente no mesmo frame
+        for i = 1, 2 do
+            local forwardMultiplier = moveDir.Magnitude > 0 and (i * 3.0) or 0
+            local targetPos = root.Position + (moveDir * forwardMultiplier) - Vector3.new(0, 3.8, 0)
+            
+            -- Ajuste especial para pular correndo
+            if root.Velocity.Y > 1 then
+                targetPos = root.Position + (moveDir * (i * 1.5)) - Vector3.new(0, 3.8, 0)
+            end
+
+            local gridPosition = Vector3.new(
+                math.floor(targetPos.X + 0.5),
+                math.floor(targetPos.Y + 0.5),
+                math.floor(targetPos.Z + 0.5)
+            )
+            
+            pcall(function()
+                PlaceRemote:InvokeServer({ position = gridPosition })
+            end)
+        end
     end
 end
 
@@ -257,10 +287,7 @@ local function toggleScaffold(state)
             ScaffoldConnection = RunService.Heartbeat:Connect(updateScaffold)
         end
     else
-        if ScaffoldConnection then
-            ScaffoldConnection:Disconnect()
-            ScaffoldConnection = nil
-        end
+        if ScaffoldConnection then ScaffoldConnection:Disconnect() ScaffoldConnection = nil end
     end
 end
 
@@ -289,40 +316,19 @@ local function startPhysicalBreak()
     end)
 end
 
-local function startOreMining()
+local function startUnifiedMining()
     task.spawn(function()
         while _G.AutoMineEnabled do
-            local currentOres = getNilOrWorkspaceTargets(OreNames)
-            for _, ore in ipairs(currentOres) do
+            local currentTargets = getNilOrWorkspaceTargets(UnifiedOreNames)
+            for _, target in ipairs(currentTargets) do
                 if not _G.AutoMineEnabled then break end
-                if ore:IsA("BasePart") and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
-                    if (LocalPlayer.Character.HumanoidRootPart.Position - ore.Position).Magnitude <= 35 then
-                        MineEvent:FireServer(ore)
+                if target:IsA("BasePart") and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+                    if (LocalPlayer.Character.HumanoidRootPart.Position - target.Position).Magnitude <= 35 then
+                        MineEvent:FireServer(target)
                         task.wait(_G.ActionDelay)
                     end
                 else
-                    MineEvent:FireServer(ore)
-                    task.wait(_G.ActionDelay)
-                end
-            end
-            task.wait(0.2)
-        end
-    end)
-end
-
-local function startGeneratorMining()
-    task.spawn(function()
-        while _G.AutoGeneratorEnabled do
-            local currentGenerators = getNilOrWorkspaceTargets({["Generator"] = true})
-            for _, gen in ipairs(currentGenerators) do
-                if not _G.AutoGeneratorEnabled then break end
-                if gen:IsA("BasePart") and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
-                    if (LocalPlayer.Character.HumanoidRootPart.Position - gen.Position).Magnitude <= 35 then
-                        MineEvent:FireServer(gen)
-                        task.wait(_G.ActionDelay)
-                    end
-                else
-                    MineEvent:FireServer(gen)
+                    MineEvent:FireServer(target)
                     task.wait(_G.ActionDelay)
                 end
             end
@@ -334,11 +340,11 @@ end
 -- CONEXÕES DOS TOGGLES
 local T_Aura, L_Aura, I_Aura = CreateToggle("Kill Aura", 1)
 T_Aura.MouseButton1Click:Connect(function()
-    _G.KillAuraEnabled = not _G.KillAuraEnabled
-    L_Aura.Text = "Kill Aura: " .. (_G.KillAuraEnabled and "ON" or "OFF")
-    L_Aura.TextColor3 = _G.KillAuraEnabled and Color3.fromRGB(255,255,255) or Color3.fromRGB(180,180,200)
-    I_Aura.BackgroundColor3 = _G.KillAuraEnabled and Color3.fromRGB(0,200,100) or Color3.fromRGB(40,40,50)
-    if _G.KillAuraEnabled then startKillAura() end
+    local newState = not _G.KillAuraEnabled
+    L_Aura.Text = "Kill Aura: " .. (newState and "ON" or "OFF")
+    L_Aura.TextColor3 = newState and Color3.fromRGB(255,255,255) or Color3.fromRGB(180,180,200)
+    I_Aura.BackgroundColor3 = newState and Color3.fromRGB(0,200,100) or Color3.fromRGB(40,40,50)
+    toggleKillAura(newState)
 end)
 
 local T_Scaf, L_Scaf, I_Scaf = CreateToggle("Scaffold (Auto Bridge)", 2)
@@ -359,20 +365,11 @@ T_Break.MouseButton1Click:Connect(function()
     if _G.AutoBreakEnabled then startPhysicalBreak() end
 end)
 
-local T_Mine, L_Mine, I_Mine = CreateToggle("Auto Mine Ores", 4)
+local T_Mine, L_Mine, I_Mine = CreateToggle("Auto Mine / Generator", 4)
 T_Mine.MouseButton1Click:Connect(function()
     _G.AutoMineEnabled = not _G.AutoMineEnabled
-    L_Mine.Text = "Auto Mine Ores: " .. (_G.AutoMineEnabled and "ON" or "OFF")
+    L_Mine.Text = "Auto Mine / Generator: " .. (_G.AutoMineEnabled and "ON" or "OFF")
     L_Mine.TextColor3 = _G.AutoMineEnabled and Color3.fromRGB(255,255,255) or Color3.fromRGB(180,180,200)
     I_Mine.BackgroundColor3 = _G.AutoMineEnabled and Color3.fromRGB(0,200,100) or Color3.fromRGB(40,40,50)
-    if _G.AutoMineEnabled then startOreMining() end
-end)
-
-local T_Gen, L_Gen, I_Gen = CreateToggle("Auto Generator", 5)
-T_Gen.MouseButton1Click:Connect(function()
-    _G.AutoGeneratorEnabled = not _G.AutoGeneratorEnabled
-    L_Gen.Text = "Auto Generator: " .. (_G.AutoGeneratorEnabled and "ON" or "OFF")
-    L_Gen.TextColor3 = _G.AutoGeneratorEnabled and Color3.fromRGB(255,255,255) or Color3.fromRGB(180,180,200)
-    I_Gen.BackgroundColor3 = _G.AutoGeneratorEnabled and Color3.fromRGB(0,200,100) or Color3.fromRGB(40,40,50)
-    if _G.AutoGeneratorEnabled then startGeneratorMining() end
+    if _G.AutoMineEnabled then startUnifiedMining() end
 end)
